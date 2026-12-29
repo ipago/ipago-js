@@ -103,8 +103,8 @@ export class IPago {
   private async post<T>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.apiKey}`,
-      "content-type": "application/json",
     };
+    if (body !== undefined) headers["content-type"] = "application/json";
     if (opts?.idempotencyKey) headers["idempotency-key"] = opts.idempotencyKey;
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method: "POST",
@@ -150,17 +150,24 @@ export class IPago {
     return (await res.json()) as T;
   }
 
+  private seg(id: string): string {
+    if (!id || id === "." || id === ".." || id.includes("/") || id.includes("\\")) {
+      throw new Error("Invalid resource identifier");
+    }
+    return encodeURIComponent(id);
+  }
+
   readonly products = {
     list: (query?: operations["listProducts"]["parameters"]["query"]): Promise<ProductList> =>
       this.get<ProductList>(`/v1/products${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
-    retrieve: (id: string): Promise<Product> => this.get<Product>(`/v1/products/${id}`),
+    retrieve: (id: string): Promise<Product> => this.get<Product>(`/v1/products/${this.seg(id)}`),
   };
 
   readonly categories = {
     list: (query?: ListCategoriesQuery): Promise<CategoryList> =>
       this.get<CategoryList>(`/v1/categories${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
     retrieve: (id: string, opts?: GetCategoryQuery): Promise<Category> =>
-      this.get<Category>(`/v1/categories/${id}${this.qs(opts as Record<string, string | number | boolean | undefined>)}`),
+      this.get<Category>(`/v1/categories/${this.seg(id)}${this.qs(opts as Record<string, string | number | boolean | undefined>)}`),
   };
 
   readonly webhookEndpoints = {
@@ -168,16 +175,16 @@ export class IPago {
       this.post<WebhookEndpointCreated>("/v1/webhook_endpoints", body),
     list: (query?: ListWebhookEndpointsQuery): Promise<WebhookEndpointList> =>
       this.get<WebhookEndpointList>(`/v1/webhook_endpoints${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
-    retrieve: (id: string): Promise<WebhookEndpoint> => this.get<WebhookEndpoint>(`/v1/webhook_endpoints/${id}`),
-    del: (id: string): Promise<WebhookEndpointDeleted> => this.del<WebhookEndpointDeleted>(`/v1/webhook_endpoints/${id}`),
+    retrieve: (id: string): Promise<WebhookEndpoint> => this.get<WebhookEndpoint>(`/v1/webhook_endpoints/${this.seg(id)}`),
+    del: (id: string): Promise<WebhookEndpointDeleted> => this.del<WebhookEndpointDeleted>(`/v1/webhook_endpoints/${this.seg(id)}`),
   };
 
   readonly events = {
     list: (query?: ListEventsQuery): Promise<EventList> =>
       this.get<EventList>(`/v1/events${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
-    retrieve: (id: string): Promise<Event> => this.get<Event>(`/v1/events/${id}`),
+    retrieve: (id: string): Promise<Event> => this.get<Event>(`/v1/events/${this.seg(id)}`),
     sendTest: (endpointId: string): Promise<TestEventResult> =>
-      this.post<TestEventResult>(`/v1/webhook_endpoints/${endpointId}/test`),
+      this.post<TestEventResult>(`/v1/webhook_endpoints/${this.seg(endpointId)}/test`),
   };
 
   readonly checkouts = {
@@ -188,7 +195,7 @@ export class IPago {
   readonly orders = {
     list: (query?: ListOrdersQuery): Promise<OrderList> =>
       this.get<OrderList>(`/v1/orders${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
-    retrieve: (id: string): Promise<Order> => this.get<Order>(`/v1/orders/${id}`),
+    retrieve: (id: string): Promise<Order> => this.get<Order>(`/v1/orders/${this.seg(id)}`),
   };
 
   readonly balance = {
@@ -206,7 +213,7 @@ export class IPago {
     list: (query?: ListPayoutsQuery): Promise<PayoutList> =>
       this.get<PayoutList>(`/v1/payouts${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
     retrieve: (id: string): Promise<Payout> =>
-      this.get<Payout>(`/v1/payouts/${id}`),
+      this.get<Payout>(`/v1/payouts/${this.seg(id)}`),
   };
 
   readonly refunds = {
@@ -215,25 +222,25 @@ export class IPago {
     list: (query?: ListRefundsQuery): Promise<RefundList> =>
       this.get<RefundList>(`/v1/refunds${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
     retrieve: (id: string): Promise<Refund> =>
-      this.get<Refund>(`/v1/refunds/${id}`),
+      this.get<Refund>(`/v1/refunds/${this.seg(id)}`),
   };
 
   readonly deliveries = {
     list: (query?: ListDeliveriesQuery): Promise<DeliveryList> =>
       this.get<DeliveryList>(`/v1/deliveries${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
     retrieve: (id: string): Promise<Delivery> =>
-      this.get<Delivery>(`/v1/deliveries/${id}`),
+      this.get<Delivery>(`/v1/deliveries/${this.seg(id)}`),
     complete: (id: string, body?: CompleteDeliveryBody): Promise<Delivery> =>
-      this.post<Delivery>(`/v1/deliveries/${id}/complete`, body),
+      this.post<Delivery>(`/v1/deliveries/${this.seg(id)}/complete`, body),
     fail: (id: string, body?: FailDeliveryBody): Promise<Delivery> =>
-      this.post<Delivery>(`/v1/deliveries/${id}/fail`, body),
+      this.post<Delivery>(`/v1/deliveries/${this.seg(id)}/fail`, body),
   };
 
   readonly disputes = {
     list: (query?: ListDisputesQuery): Promise<DisputeList> =>
       this.get<DisputeList>(`/v1/disputes${this.qs(query as Record<string, string | number | boolean | undefined>)}`),
     retrieve: (id: string): Promise<Dispute> =>
-      this.get<Dispute>(`/v1/disputes/${id}`),
+      this.get<Dispute>(`/v1/disputes/${this.seg(id)}`),
   };
 
   readonly auth = {

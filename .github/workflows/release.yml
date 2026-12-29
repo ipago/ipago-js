@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +24,10 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
 
       - name: Publish the package named by the tag
         env:
@@ -51,4 +56,4 @@ jobs:
             echo "tag ${tag} does not match ${name} version ${pkg_version}" >&2
             exit 1
           fi
-          pnpm --filter "$name" publish --access public --no-git-checks
+          pnpm --filter "$name" publish --access public --provenance --no-git-checks

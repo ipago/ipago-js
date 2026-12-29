@@ -34,6 +34,8 @@ export type ParsedSignature = { timestamp: number; digests: string[] };
  * with both the new and the previous secret so a receiver that has not been redeployed yet
  * keeps working. A receiver accepts the delivery if ANY digest matches its own secret.
  */
+const MAX_SIGNATURE_DIGESTS = 10;
+
 export function parseSignatureHeader(header: string): ParsedSignature {
   let timestamp: number | undefined;
   const digests: string[] = [];
@@ -44,9 +46,14 @@ export function parseSignatureHeader(header: string): ParsedSignature {
     const key = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
     if (key === "t") {
-      const parsed = Number(value);
-      if (Number.isFinite(parsed)) timestamp = parsed;
+      if (/^\d+$/.test(value)) {
+        const parsed = Number(value);
+        if (Number.isSafeInteger(parsed)) timestamp = parsed;
+      }
     } else if (key === "v1" && value) {
+      if (digests.length >= MAX_SIGNATURE_DIGESTS) {
+        throw new WebhookVerificationError("signature header has too many digests");
+      }
       digests.push(value);
     }
   }
@@ -57,6 +64,7 @@ export function parseSignatureHeader(header: string): ParsedSignature {
 }
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 async function hmacSha256Hex(secret: string, payload: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -86,8 +94,8 @@ function timingSafeEqualHex(a: string, b: string): boolean {
 }
 
 export type VerifyOptions = {
-  /** The raw request body, EXACTLY as received. Never a re-serialised object. */
-  payload: string;
+  /** The raw request body, EXACTLY as received (string or Buffer/Uint8Array). Never a re-serialised object. */
+  payload: string | Uint8Array;
   /** The `iPago-Signature` header value. */
   signature: string;
   /** The endpoint's signing secret, `whsec_...`. */
@@ -107,9 +115,15 @@ export type VerifyOptions = {
  * and parse afterwards.
  */
 export async function verifyWebhookSignature(opts: VerifyOptions): Promise<ParsedSignature> {
+  if (!opts.secret) {
+    throw new WebhookVerificationError("webhook signing secret must not be empty");
+  }
   const { timestamp, digests } = parseSignatureHeader(opts.signature);
 
   const tolerance = opts.toleranceSeconds ?? DEFAULT_TOLERANCE_SECONDS;
+  if (!Number.isFinite(tolerance) || tolerance < 0) {
+    throw new WebhookVerificationError("toleranceSeconds must be a non-negative finite number");
+  }
   const now = opts.now ? opts.now() : Math.floor(Date.now() / 1000);
   // Absolute difference, so a delivery timestamped in the future is rejected too. A clock that
   // has run away is a reason to investigate, not to trust the message.
@@ -119,7 +133,8 @@ export async function verifyWebhookSignature(opts: VerifyOptions): Promise<Parse
     );
   }
 
-  const expected = await hmacSha256Hex(opts.secret, `${timestamp}.${opts.payload}`);
+  const rawPayload = typeof opts.payload === "string" ? opts.payload : decoder.decode(opts.payload);
+  const expected = await hmacSha256Hex(opts.secret, `${timestamp}.${rawPayload}`);
   // Every candidate is compared, with no early exit, so a caller cannot learn which of the
   // rotation digests matched from how long verification took.
   let matched = false;
@@ -139,5 +154,10 @@ export async function verifyWebhookSignature(opts: VerifyOptions): Promise<Parse
  */
 export async function constructWebhookEvent<T = unknown>(opts: VerifyOptions): Promise<T> {
   await verifyWebhookSignature(opts);
-  return JSON.parse(opts.payload) as T;
+  const rawPayload = typeof opts.payload === "string" ? opts.payload : decoder.decode(opts.payload);
+  try {
+    return JSON.parse(rawPayload) as T;
+  } catch {
+    throw new WebhookVerificationError("webhook payload is not valid JSON");
+  }
 }
