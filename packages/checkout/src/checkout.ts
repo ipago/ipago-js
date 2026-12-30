@@ -22,10 +22,15 @@ export function mount(options: MountOptions): { unmount: () => void } {
 
   let form: { destroy: () => void } | undefined;
   let payment: { unmount: () => void } | undefined;
+  let submitting = false;
+  let unmounted = false;
 
   form = renderForm(el, options.fields, async (values) => {
+    if (submitting || unmounted) return;
+    submitting = true;
     try {
       const session = await options.createSession(values);
+      if (unmounted) return;
       if (!session || !session.clientSecret) {
         throw new Error("createSession did not return a clientSecret");
       }
@@ -34,10 +39,16 @@ export function mount(options: MountOptions): { unmount: () => void } {
         clientSecret: session.clientSecret,
         element: el,
       });
+      if (unmounted) {
+        newPayment.unmount();
+        return;
+      }
       form?.destroy();
       form = undefined;
       payment = newPayment;
     } catch (err) {
+      submitting = false;
+      if (unmounted) return;
       const error = err instanceof Error ? err : new Error(String(err));
       if (options.onError) options.onError(error);
       else console.error("[iPago Checkout] Unhandled error:", error);
@@ -46,8 +57,11 @@ export function mount(options: MountOptions): { unmount: () => void } {
 
   return {
     unmount() {
+      unmounted = true;
       form?.destroy();
+      form = undefined;
       payment?.unmount();
+      payment = undefined;
     },
   };
 }
