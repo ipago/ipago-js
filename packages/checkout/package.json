@@ -34,7 +34,7 @@
     "prepublishOnly": "pnpm run build"
   },
   "dependencies": {
-    "@stripe/stripe-js": "^4.0.0"
+    "@stripe/stripe-js": "^10.5.1"
   },
   "devDependencies": {
     "jsdom": "^25.0.0",
