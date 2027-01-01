@@ -55,7 +55,13 @@ export class IPagoError extends Error {
   }
 }
 
-export type IPagoOptions = { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch };
+export type IPagoOptions = {
+  baseUrl: string;
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+  /** Request timeout in milliseconds. Defaults to 30 000 ms. */
+  timeoutMs?: number;
+};
 
 export type RequestOptions = {
   /**
@@ -72,11 +78,23 @@ export class IPago {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(opts: IPagoOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/$/, "");
     this.apiKey = opts.apiKey;
     this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.timeoutMs = opts.timeoutMs ?? 30_000;
+  }
+
+  private async readErrorBody(res: Response): Promise<unknown> {
+    const text = await res.text().catch(() => "");
+    if (!text) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { raw: text };
+    }
   }
 
   private qs(query?: Record<string, string | number | boolean | undefined> | undefined): string {
@@ -92,10 +110,10 @@ export class IPago {
   private async get<T>(path: string): Promise<T> {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       headers: { authorization: `Bearer ${this.apiKey}` },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new IPagoError(res.status, body);
+      throw new IPagoError(res.status, await this.readErrorBody(res));
     }
     return (await res.json()) as T;
   }
@@ -110,10 +128,10 @@ export class IPago {
       method: "POST",
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      throw new IPagoError(res.status, errBody);
+      throw new IPagoError(res.status, await this.readErrorBody(res));
     }
     return (await res.json()) as T;
   }
@@ -122,10 +140,10 @@ export class IPago {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${this.apiKey}` },
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new IPagoError(res.status, body);
+      throw new IPagoError(res.status, await this.readErrorBody(res));
     }
     return (await res.json()) as T;
   }
@@ -133,19 +151,21 @@ export class IPago {
   private async request<T>(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    options?: { body?: unknown; authToken?: string },
+    options?: { body?: unknown; authToken?: string; skipAuth?: boolean },
   ): Promise<T> {
-    const bearer = options?.authToken != null ? `Bearer ${options.authToken}` : `Bearer ${this.apiKey}`;
-    const headers: Record<string, string> = { authorization: bearer };
+    const headers: Record<string, string> = {};
+    if (!options?.skipAuth) {
+      headers.authorization = options?.authToken != null ? `Bearer ${options.authToken}` : `Bearer ${this.apiKey}`;
+    }
     if (options?.body !== undefined) headers["content-type"] = "application/json";
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method,
       headers,
       body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     if (!res.ok) {
-      const errBody = await res.json().catch(() => ({}));
-      throw new IPagoError(res.status, errBody);
+      throw new IPagoError(res.status, await this.readErrorBody(res));
     }
     return (await res.json()) as T;
   }
@@ -245,9 +265,9 @@ export class IPago {
 
   readonly auth = {
     register: (body: RegisterBody): Promise<RegisterResult> =>
-      this.request<RegisterResult>("POST", "/v1/auth/register", { body }),
+      this.request<RegisterResult>("POST", "/v1/auth/register", { body, skipAuth: true }),
     login: (body: LoginBody): Promise<LoginResult> =>
-      this.request<LoginResult>("POST", "/v1/auth/login", { body }),
+      this.request<LoginResult>("POST", "/v1/auth/login", { body, skipAuth: true }),
     logout: (token: string): Promise<LogoutResult> =>
       this.request<LogoutResult>("POST", "/v1/auth/logout", { authToken: token }),
     me: (token: string): Promise<MeResult> =>

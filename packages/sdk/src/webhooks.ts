@@ -35,8 +35,12 @@ export type ParsedSignature = { timestamp: number; digests: string[] };
  * keeps working. A receiver accepts the delivery if ANY digest matches its own secret.
  */
 const MAX_SIGNATURE_DIGESTS = 10;
+const MAX_SIGNATURE_HEADER_LENGTH = 4096;
 
 export function parseSignatureHeader(header: string): ParsedSignature {
+  if (header.length > MAX_SIGNATURE_HEADER_LENGTH) {
+    throw new WebhookVerificationError("signature header is too long");
+  }
   let timestamp: number | undefined;
   const digests: string[] = [];
 
@@ -46,6 +50,9 @@ export function parseSignatureHeader(header: string): ParsedSignature {
     const key = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
     if (key === "t") {
+      if (timestamp !== undefined) {
+        throw new WebhookVerificationError("signature header has duplicate timestamp");
+      }
       if (/^\d+$/.test(value)) {
         const parsed = Number(value);
         if (Number.isSafeInteger(parsed)) timestamp = parsed;
@@ -66,7 +73,7 @@ export function parseSignatureHeader(header: string): ParsedSignature {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-async function hmacSha256Hex(secret: string, payload: string): Promise<string> {
+async function hmacSha256Hex(secret: string, data: Uint8Array): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(secret),
@@ -74,7 +81,7 @@ async function hmacSha256Hex(secret: string, payload: string): Promise<string> {
     false,
     ["sign"],
   );
-  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(payload));
+  const signature = await crypto.subtle.sign("HMAC", key, data);
   return [...new Uint8Array(signature)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -133,8 +140,12 @@ export async function verifyWebhookSignature(opts: VerifyOptions): Promise<Parse
     );
   }
 
-  const rawPayload = typeof opts.payload === "string" ? opts.payload : decoder.decode(opts.payload);
-  const expected = await hmacSha256Hex(opts.secret, `${timestamp}.${rawPayload}`);
+  const prefixBytes = encoder.encode(`${timestamp}.`);
+  const payloadBytes = typeof opts.payload === "string" ? encoder.encode(opts.payload) : opts.payload;
+  const signedBytes = new Uint8Array(prefixBytes.byteLength + payloadBytes.byteLength);
+  signedBytes.set(prefixBytes, 0);
+  signedBytes.set(payloadBytes, prefixBytes.byteLength);
+  const expected = await hmacSha256Hex(opts.secret, signedBytes);
   // Every candidate is compared, with no early exit, so a caller cannot learn which of the
   // rotation digests matched from how long verification took.
   let matched = false;
